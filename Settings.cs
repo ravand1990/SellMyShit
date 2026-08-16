@@ -76,7 +76,7 @@ namespace SellMyShit
             101,
             InterfaceGroupId)]
         public RangeNode<int> WindowWidth { get; set; } =
-            new(520, 300, 1200);
+            new(660, 300, 1600);
 
         [Menu(
             "Window height",
@@ -360,6 +360,19 @@ namespace SellMyShit
         public TextNode ExcludedCurrenciesJson { get; set; } =
             new(DefaultExcludedCurrenciesJson);
 
+        /*
+         * Bumped on every change to the list, from either editor, so the
+         * owned-items window can drop its caches and redraw immediately.
+         */
+        [Newtonsoft.Json.JsonIgnore]
+        [HideInReflection]
+        public int ExclusionsRevision { get; private set; }
+
+        [Newtonsoft.Json.JsonIgnore]
+        [HideInReflection]
+        public int ExcludedCurrencyCount =>
+            GetExcludedCurrencies().Count;
+
         public bool IsCurrencyExcluded(string currencyName)
         {
             if (string.IsNullOrWhiteSpace(currencyName))
@@ -372,7 +385,42 @@ namespace SellMyShit
                     StringComparison.OrdinalIgnoreCase));
         }
 
-        private void DrawExcludedCurrenciesEditor()
+        /// <summary>
+        /// Adds a currency to the exclusion list. Returns false when the name
+        /// is blank or already excluded.
+        /// </summary>
+        public bool AddExcludedCurrency(string currencyName)
+        {
+            var value = currencyName?.Trim();
+
+            if (string.IsNullOrWhiteSpace(value))
+                return false;
+
+            var excludedCurrencies =
+                GetExcludedCurrencies();
+
+            var alreadyExists =
+                excludedCurrencies.Any(existing =>
+                    string.Equals(
+                        existing?.Trim(),
+                        value,
+                        StringComparison.OrdinalIgnoreCase));
+
+            if (alreadyExists)
+                return false;
+
+            excludedCurrencies.Add(value);
+            SaveExcludedCurrencies();
+
+            return true;
+        }
+
+        /*
+         * Rendered both by the settings menu CustomNode and by the
+         * Exclusions tab of the owned-items window. ImGui ids are scoped per
+         * window, so the two copies never collide.
+         */
+        public void DrawExcludedCurrenciesEditor()
         {
             var excludedCurrencies = GetExcludedCurrencies();
 
@@ -444,26 +492,7 @@ namespace SellMyShit
 
         private void AddExcludedCurrency()
         {
-            var value = _newExcludedCurrency?.Trim();
-
-            if (string.IsNullOrWhiteSpace(value))
-                return;
-
-            var excludedCurrencies =
-                GetExcludedCurrencies();
-
-            var alreadyExists =
-                excludedCurrencies.Any(existing =>
-                    string.Equals(
-                        existing?.Trim(),
-                        value,
-                        StringComparison.OrdinalIgnoreCase));
-
-            if (!alreadyExists)
-            {
-                excludedCurrencies.Add(value);
-                SaveExcludedCurrencies();
-            }
+            AddExcludedCurrency(_newExcludedCurrency);
 
             _newExcludedCurrency = string.Empty;
         }
@@ -520,6 +549,8 @@ namespace SellMyShit
         private void SaveExcludedCurrencies()
         {
             _excludedCurrencies ??= [];
+
+            ExclusionsRevision++;
 
             var serialized =
                 JsonConvert.SerializeObject(
