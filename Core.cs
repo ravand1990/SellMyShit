@@ -54,6 +54,7 @@ namespace SellMyShit
         private bool _currencyExchangeItemsCacheInitialized;
         private DateTime _nextCurrencyItemsRefreshUtc = DateTime.MinValue;
         private int _currencyItemsVersion;
+        private int _lastExclusionsRevision;
 
         private readonly List<CurrencyExchangeCurrencyPickerCurrencyOption>
             _displayItemsCache = [];
@@ -176,8 +177,19 @@ namespace SellMyShit
 
             var now = DateTime.UtcNow;
 
-            if (_currencyExchangeItemsCacheInitialized &&
-                now < _nextCurrencyItemsRefreshUtc)
+            /*
+             * An exclusion added or removed in either editor has to show up
+             * on the next frame rather than whenever the refresh interval
+             * happens to elapse.
+             */
+            if (_lastExclusionsRevision != Settings.ExclusionsRevision)
+            {
+                _lastExclusionsRevision = Settings.ExclusionsRevision;
+                _nextCurrencyItemsRefreshUtc = DateTime.MinValue;
+                _displayItemsSourceVersion = -1;
+            }
+            else if (_currencyExchangeItemsCacheInitialized &&
+                     now < _nextCurrencyItemsRefreshUtc)
             {
                 return _currencyExchangeItemsCache;
             }
@@ -301,6 +313,31 @@ namespace SellMyShit
                 return;
             }
 
+            if (ImGui.BeginTabBar("SellMyShitTabs"))
+            {
+                if (ImGui.BeginTabItem("Owned Items"))
+                {
+                    DrawOwnedItemsTab(ownedItems);
+
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem("Exclusions"))
+                {
+                    DrawExclusionsTab();
+
+                    ImGui.EndTabItem();
+                }
+
+                ImGui.EndTabBar();
+            }
+
+            ImGui.End();
+        }
+
+        private void DrawOwnedItemsTab(
+            List<CurrencyExchangeCurrencyPickerCurrencyOption> ownedItems)
+        {
             DrawFilterControls();
 
             var filteredItems =
@@ -311,13 +348,9 @@ namespace SellMyShit
 
             ImGui.Separator();
 
-            var childSize = new NumVector2(
-                Settings.WindowWidth.Value,
-                Settings.WindowHeight.Value);
-
             if (ImGui.BeginChild(
                     "CurrencyOwnedItemsChild",
-                    childSize,
+                    GetTabChildSize(),
                     ImGuiChildFlags.None,
                     ImGuiWindowFlags.None))
             {
@@ -325,8 +358,35 @@ namespace SellMyShit
             }
 
             ImGui.EndChild();
-            ImGui.End();
         }
+
+        /*
+         * The editor itself lives in Settings so the plugin menu and this tab
+         * render the same list and the same input buffer.
+         */
+        private void DrawExclusionsTab()
+        {
+            ImGui.Text(
+                $"Excluded: {Settings.ExcludedCurrencyCount}");
+
+            ImGui.Separator();
+
+            if (ImGui.BeginChild(
+                    "CurrencyExclusionsChild",
+                    GetTabChildSize(),
+                    ImGuiChildFlags.None,
+                    ImGuiWindowFlags.None))
+            {
+                Settings.DrawExcludedCurrenciesEditor();
+            }
+
+            ImGui.EndChild();
+        }
+
+        private NumVector2 GetTabChildSize() =>
+            new(
+                Settings.WindowWidth.Value,
+                Settings.WindowHeight.Value);
 
         private void DrawFilterControls()
         {
@@ -428,10 +488,16 @@ namespace SellMyShit
                 "Owned", ownedTableFlags
 );
 
+            /*
+             * Sized explicitly: auto-fit measures the widest cell drawn, so a
+             * clipped Sell + X pair can settle into a column too narrow to
+             * ever show the X again.
+             */
             ImGui.TableSetupColumn(
                 "Action",
                 ImGuiTableColumnFlags.WidthFixed |
-                ImGuiTableColumnFlags.NoSort);
+                ImGuiTableColumnFlags.NoSort,
+                GetActionColumnWidth());
 
             // ImGui erzeugt die klickbaren Header und Sortierpfeile.
             ImGui.TableHeadersRow();
@@ -491,6 +557,18 @@ namespace SellMyShit
 
             sortSpecs.SpecsDirty = false;
         }
+        private static float GetActionColumnWidth()
+        {
+            var style =
+                ImGui.GetStyle();
+
+            return ImGui.CalcTextSize("Sell").X +
+                   ImGui.CalcTextSize("X").X +
+                   style.FramePadding.X * 4 +
+                   style.ItemSpacing.X +
+                   style.CellPadding.X * 2;
+        }
+
         private static float GetSortHeaderWidth(string label)
         {
             var textWidth =
@@ -534,6 +612,17 @@ namespace SellMyShit
 
             if (ImGui.Button($"Sell##{index}"))
                 StartSellSequence(item);
+
+            ImGui.SameLine();
+
+            var itemName =
+                GetItemName(item);
+
+            if (ImGui.Button($"X##Exclude{index}"))
+                Settings.AddExcludedCurrency(itemName);
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Exclude {itemName}");
         }
 
         private int CompareItems(
